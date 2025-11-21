@@ -110,3 +110,4 @@ Now, open `http://localhost:9002` in your browser. Click "Add New Board" to crea
 - **Frontend:** The Next.js/React application provides the user interface. When a user performs an action (like creating a card), it sends a request to the backend API.
 - **Backend:** The Node.js/Express server receives requests from the frontend, calls the corresponding Trello API to persist the change, and handles webhook setup.
 - **Webhooks & WebSockets:** When a change occurs in Trello (either through the app or directly on Trello.com), Trello sends a notification to the backend's webhook URL. The backend server then broadcasts this event via Socket.IO to all connected frontend clients, ensuring all users see the update in real-time.
+# Trello-Realtime-Board
