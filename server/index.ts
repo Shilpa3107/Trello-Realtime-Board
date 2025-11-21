@@ -1,3 +1,4 @@
+'use server';
 import express from 'express';
 import http from 'http';
 import { Server } from 'socket.io';
@@ -22,7 +23,6 @@ const TRELLO_API_KEY = process.env.TRELLO_API_KEY;
 const TRELLO_API_TOKEN = process.env.TRELLO_API_TOKEN;
 const TRELLO_API_URL = 'https://api.trello.com/1';
 
-// Middleware to log requests
 app.use((req, res, next) => {
   if (req.method === 'HEAD') {
     return res.sendStatus(200);
@@ -34,7 +34,6 @@ app.use((req, res, next) => {
   next();
 });
 
-// 1. Add new task (create card)
 app.post('/api/tasks', async (req, res) => {
   const { listId, name, desc } = req.body;
   if (!listId || !name) {
@@ -42,12 +41,14 @@ app.post('/api/tasks', async (req, res) => {
   }
 
   try {
-    const response = await axios.post(`${TRELLO_API_URL}/cards`, {
-      idList: listId,
-      name,
-      desc,
-      key: TRELLO_API_KEY,
-      token: TRELLO_API_TOKEN,
+    const response = await axios.post(`${TRELLO_API_URL}/cards`, null, {
+      params: {
+        idList: listId,
+        name,
+        desc,
+        key: TRELLO_API_KEY,
+        token: TRELLO_API_TOKEN,
+      }
     });
     res.status(201).json(response.data);
   } catch (error: any) {
@@ -56,34 +57,33 @@ app.post('/api/tasks', async (req, res) => {
   }
 });
 
-// 2. Update existing task (update card)
 app.put('/api/tasks/:cardId', async (req, res) => {
   const { cardId } = req.params;
-  const { name, desc, idList } = req.body;
 
   try {
-    const response = await axios.put(`${TRELLO_API_URL}/cards/${cardId}`, {
-      ...req.body,
-      key: TRELLO_API_KEY,
-      token: TRELLO_API_TOKEN,
+    const response = await axios.put(`${TRELLO_API_URL}/cards/${cardId}`, null, {
+      params: {
+        ...req.body,
+        key: TRELLO_API_KEY,
+        token: TRELLO_API_TOKEN,
+      }
     });
     res.json(response.data);
-  } catch (error: any) {
+  } catch (error: any) => {
     console.error('Trello API Error:', error.response?.data || error.message);
     res.status(500).json({ message: 'Failed to update card in Trello', error: error.response?.data });
   }
 });
 
-// 3. Delete task (delete card)
 app.delete('/api/tasks/:cardId', async (req, res) => {
   const { cardId } = req.params;
 
   try {
-    // Trello API uses PUT to 'close' (archive) a card, which is like deleting
-    const response = await axios.put(`${TRELLO_API_URL}/cards/${cardId}`, {
-      closed: true,
-      key: TRELLO_API_KEY,
-      token: TRELLO_API_TOKEN,
+    const response = await axios.delete(`${TRELLO_API_URL}/cards/${cardId}`, {
+      params: {
+        key: TRELLO_API_KEY,
+        token: TRELLO_API_TOKEN,
+      }
     });
     res.json(response.data);
   } catch (error: any) {
@@ -92,7 +92,6 @@ app.delete('/api/tasks/:cardId', async (req, res) => {
   }
 });
 
-// 4. Make new board
 app.post('/api/boards', async (req, res) => {
   const { name, defaultLists = true } = req.body;
   if (!name) {
@@ -100,11 +99,13 @@ app.post('/api/boards', async (req, res) => {
   }
 
   try {
-    const response = await axios.post(`${TRELLO_API_URL}/boards/`, {
-      name,
-      defaultLists,
-      key: TRELLO_API_KEY,
-      token: TRELLO_API_TOKEN,
+    const response = await axios.post(`${TRELLO_API_URL}/boards/`, null, {
+       params: {
+        name,
+        defaultLists,
+        key: TRELLO_API_KEY,
+        token: TRELLO_API_TOKEN,
+      }
     });
     res.status(201).json(response.data);
   } catch (error: any) {
@@ -113,18 +114,14 @@ app.post('/api/boards', async (req, res) => {
   }
 });
 
-// Webhook handling
+
 app.post('/api/webhook', (req, res) => {
   console.log('Webhook received!');
   console.log(JSON.stringify(req.body, null, 2));
-
-  // Broadcast the event to all connected clients
   io.emit('trello_event', req.body);
-  
   res.status(200).send('OK');
 });
 
-// Trello asks for a HEAD request to validate the webhook endpoint
 app.head('/api/webhook', (req, res) => {
   res.status(200).send('OK');
 });
@@ -132,7 +129,6 @@ app.head('/api/webhook', (req, res) => {
 
 io.on('connection', (socket) => {
   console.log('A client connected:', socket.id);
-
   socket.on('disconnect', () => {
     console.log('A client disconnected:', socket.id);
   });
