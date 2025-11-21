@@ -1,3 +1,4 @@
+
 "use client";
 
 import React, { useState, useMemo, useEffect } from 'react';
@@ -15,7 +16,8 @@ import {
 } from '@dnd-kit/core';
 import { SortableContext, arrayMove } from '@dnd-kit/sortable';
 import { PlusCircle } from 'lucide-react';
-import { io } from 'socket.io-client';
+import { io, Socket } from 'socket.io-client';
+import axios from 'axios';
 
 import type { Id, ListType, CardType } from '@/lib/types';
 import { initialLists, initialCards } from '@/lib/mock-data';
@@ -25,9 +27,7 @@ import { CardItem } from './card-item';
 import { useToast } from '@/hooks/use-toast';
 import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
 
-function generateId() {
-  return Math.random().toString(36).slice(2, 11);
-}
+const API_URL = 'http://localhost:3001';
 
 export function BoardView() {
   const [lists, setLists] = useState<ListType[]>(initialLists);
@@ -48,41 +48,76 @@ export function BoardView() {
   );
 
   useEffect(() => {
-    // This is where you'd connect to your actual WebSocket server.
-    // The URL would be the address of your backend server.
-    // e.g., const socket = io("https://your-backend-url.com");
-    // For this demonstration, we are not connecting to a real server.
+    const socket: Socket = io(API_URL);
 
-    // socket.on('connect', () => {
-    //   console.log('Connected to WebSocket server');
-    //   toast({ title: "Real-time sync enabled", description: "Connected to WebSocket server." });
-    // });
+    socket.on('connect', () => {
+      console.log('Connected to WebSocket server');
+      toast({ title: "Real-time sync enabled", description: "Connected to WebSocket server." });
+    });
 
-    // socket.on('trello_event', (event) => {
-    //   console.log('Received Trello event:', event);
-    //   // Here you would handle events from your backend
-    //   // e.g., createCard, updateCard, deleteCard
-    //   // For example:
-    //   // if (event.type === 'createCard') {
-    //   //   setCards(c => [...c, event.payload]);
-    //   //   toast({ title: "New Card Added Remotely" });
-    //   // }
-    // });
+    socket.on('trello_event', (event) => {
+      console.log('Received Trello event:', event);
+      const { action } = event;
+      
+      // A simple example of handling a card creation event
+      if (action.type === 'createCard') {
+          const newCard: CardType = {
+              id: action.data.card.id,
+              listId: action.data.list.id,
+              title: action.data.card.name,
+          };
+          setCards(c => [...c, newCard]);
+          toast({ title: "New Card Added Remotely" });
+      }
 
-    // return () => {
-    //   socket.disconnect();
-    // };
+      if (action.type === 'updateCard') {
+        const updatedCard: CardType = {
+            id: action.data.card.id,
+            listId: action.data.list.id,
+            title: action.data.card.name,
+        };
+        setCards(cards => cards.map(c => c.id === updatedCard.id ? updatedCard : c));
+
+        if (action.data.old?.idList) {
+           toast({ title: `Card moved to "${action.data.list.name}"` });
+        } else {
+           toast({ title: "Card Updated Remotely" });
+        }
+      }
+
+      if (action.type === 'deleteCard' || (action.type === 'updateCard' && action.data.card.closed)) {
+        const cardId = action.data.card.id;
+        setCards(cards => cards.filter(c => c.id !== cardId));
+        toast({ title: "Card Deleted Remotely", variant: 'destructive' });
+      }
+    });
+
+    return () => {
+      socket.disconnect();
+    };
   }, [toast]);
 
 
-  function createList() {
-    const newList: ListType = {
-      id: generateId(),
-      title: `New List`,
-    };
-    setLists([...lists, newList]);
-    toast({ title: 'List Created', description: `New list "${newList.title}" has been added.` });
-    // In a real app: POST /api/boards (or lists)
+  async function createList() {
+    try {
+      // This is a simplified example. A real app would get the board ID.
+      const boardName = "My Trello Board"; 
+      const response = await axios.post(`${API_URL}/api/boards`, { name: boardName });
+      const newBoard = response.data;
+      
+      // Trello creates default lists. We would fetch them here.
+      // For now, we'll just add a placeholder.
+      const newList: ListType = {
+        id: newBoard.id, // Using board ID as a placeholder for list
+        title: `New List from ${boardName}`,
+      };
+      setLists([...lists, newList]);
+      toast({ title: 'Board Created', description: `Board "${boardName}" created in Trello.` });
+
+    } catch (error) {
+      console.error(error);
+      toast({ title: 'Error creating board', variant: 'destructive' });
+    }
   }
 
   function deleteList(id: Id) {
@@ -90,6 +125,7 @@ export function BoardView() {
     setLists(filteredLists);
     setCards(cards.filter(c => c.listId !== id));
     toast({ title: 'List Deleted', variant: 'destructive' });
+    // In a real Trello app, you'd call an API to delete the list.
   }
 
   function updateList(id: Id, title: string) {
@@ -99,33 +135,62 @@ export function BoardView() {
     });
     setLists(newLists);
     toast({ title: 'List Updated' });
+     // In a real Trello app, you'd call an API to update the list title.
   }
 
-  function createCard(listId: Id) {
-    const newCard: CardType = {
-      id: generateId(),
-      listId,
-      title: `New Card`,
-    };
-    setCards([...cards, newCard]);
-    toast({ title: 'Card Created', description: `New card added to list.` });
-    // In a real app: POST /api/tasks
+  async function createCard(listId: Id) {
+    const newCardTitle = `New Card`;
+    try {
+      const response = await axios.post(`${API_URL}/api/tasks`, {
+        listId,
+        name: newCardTitle,
+      });
+      const newCard: CardType = {
+        id: response.data.id,
+        listId: response.data.idList,
+        title: response.data.name,
+      };
+      setCards([...cards, newCard]);
+      toast({ title: 'Card Created', description: `New card added to list.` });
+    } catch (error) {
+      console.error(error);
+      toast({ title: 'Error creating card', variant: 'destructive' });
+    }
   }
 
-  function deleteCard(id: Id) {
-    setCards(cards.filter((card) => card.id !== id));
-    toast({ title: 'Card Deleted', variant: 'destructive' });
-    // In a real app: DELETE /api/tasks/:cardId
+  async function deleteCard(id: Id) {
+    try {
+      await axios.delete(`${API_URL}/api/tasks/${id}`);
+      setCards(cards.filter((card) => card.id !== id));
+      toast({ title: 'Card Deleted', variant: 'destructive' });
+    } catch (error) {
+      console.error(error);
+      toast({ title: 'Error deleting card', variant: 'destructive' });
+    }
   }
 
-  function updateCard(id: Id, title: string) {
-    const newCards = cards.map((card) => {
-      if (card.id !== id) return card;
-      return { ...card, title };
-    });
-    setCards(newCards);
-    toast({ title: 'Card Updated' });
-    // In a real app: PUT /api/tasks/:cardId
+  async function updateCard(id: Id, title: string, listId?: Id) {
+     try {
+      const payload: { name: string, idList?: Id } = { name: title };
+      if (listId) {
+        payload.idList = listId;
+      }
+      
+      const response = await axios.put(`${API_URL}/api/tasks/${id}`, payload);
+
+      const updatedCard: CardType = {
+        id: response.data.id,
+        listId: response.data.idList,
+        title: response.data.name,
+      };
+      
+      setCards(cards.map((card) => (card.id === id ? updatedCard : card)));
+      if(!listId) toast({ title: 'Card Updated' });
+
+    } catch (error) {
+      console.error(error);
+      toast({ title: 'Error updating card', variant: 'destructive' });
+    }
   }
 
   function onDragStart(event: DragStartEvent) {
@@ -155,6 +220,7 @@ export function BoardView() {
         const activeListIndex = lists.findIndex((list) => list.id === activeId);
         const overListIndex = lists.findIndex((list) => list.id === overId);
         toast({ title: "List Moved" });
+        // In a real app, you would also call an API to update the list position in Trello.
         return arrayMove(lists, activeListIndex, overListIndex);
       });
     }
@@ -171,25 +237,35 @@ export function BoardView() {
     const isOverACard = over.data.current?.type === "Card";
 
     if (isActiveACard && isOverACard) {
-      setCards((cards) => {
         const activeIndex = cards.findIndex((c) => c.id === activeId);
         const overIndex = cards.findIndex((c) => c.id === overId);
         
         if (cards[activeIndex].listId != cards[overIndex].listId) {
-            cards[activeIndex].listId = cards[overIndex].listId;
-            return arrayMove(cards, activeIndex, overIndex - 1);
+            // Update card's listId in backend and locally
+            updateCard(activeId, cards[activeIndex].title, cards[overIndex].listId);
+            setCards((cards) => {
+                let newCards = [...cards];
+                newCards[activeIndex].listId = cards[overIndex].listId;
+                newCards = arrayMove(newCards, activeIndex, overIndex - 1);
+                return newCards;
+            });
+        } else {
+             setCards(cards => arrayMove(cards, activeIndex, overIndex));
         }
-        return arrayMove(cards, activeIndex, overIndex);
-      });
     }
     
     const isOverAList = over.data.current?.type === "List";
     if (isActiveACard && isOverAList) {
-        setCards((cards) => {
-            const activeIndex = cards.findIndex((c) => c.id === activeId);
-            cards[activeIndex].listId = overId;
-            return arrayMove(cards, activeIndex, activeIndex);
-        });
+        const activeIndex = cards.findIndex((c) => c.id === activeId);
+        // Ensure card is not already in the list
+        if(cards[activeIndex].listId !== overId) {
+            updateCard(activeId, cards[activeIndex].title, overId as Id);
+            setCards((cards) => {
+                const newCards = [...cards];
+                newCards[activeIndex].listId = overId;
+                return arrayMove(newCards, activeIndex, activeIndex);
+            });
+        }
     }
   }
 
@@ -213,7 +289,7 @@ export function BoardView() {
                   createCard={createCard}
                   cards={cards.filter((card) => card.listId === list.id)}
                   deleteCard={deleteCard}
-                  updateCard={updateCard}
+                  updateCard={(id, title) => updateCard(id, title)}
                 />
               ))}
             </SortableContext>
@@ -223,7 +299,7 @@ export function BoardView() {
               className="flex h-fit min-w-[270px] cursor-pointer items-center gap-2 rounded-lg border-2 border-dashed bg-card p-4 transition-colors hover:bg-secondary"
             >
               <PlusCircle />
-              Add Another List
+              Add Another Board
             </Button>
           </div>
           <ScrollBar orientation="horizontal" />
@@ -239,11 +315,11 @@ export function BoardView() {
                 createCard={createCard}
                 cards={cards.filter((card) => card.listId === activeList.id)}
                 deleteCard={deleteCard}
-                updateCard={updateCard}
+                updateCard={(id, title) => updateCard(id, title)}
               />
             )}
             {activeCard && (
-              <CardItem card={activeCard} deleteCard={deleteCard} updateCard={updateCard} />
+              <CardItem card={activeCard} deleteCard={deleteCard} updateCard={(id, title) => updateCard(id, title)} />
             )}
           </DragOverlay>,
           document.body
